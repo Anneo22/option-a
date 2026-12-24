@@ -1,0 +1,37 @@
+name: checks
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: plutil -lint Info.plist
+
+  behaviour:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo test
+      - run: scripts/build-app.sh
+      - name: The built app decides what the README says
+        run: sh scripts/check-readme.sh "dist/Option A.app/Contents/MacOS/option-a"
+
+  leaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: No personal home paths or email addresses
+        run: |
+          if grep -rnIE --exclude-dir=.git '(/Users/|/home/)[a-z][a-z0-9._-]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}' . \
+             | grep -vE '@example\.com'; then
+            echo "Found a home path or email address above" >&2
+            exit 1
+          fi

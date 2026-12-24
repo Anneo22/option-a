@@ -1,0 +1,15 @@
+[package]
+name = "option-a"
+version = "1.0.0"
+edition = "2021"
+description = "Highlight anything on a Mac, press Option+A, and it opens as what it is."
+license = "MIT"
+repository = "https://github.com/Anneo22/option-a"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
