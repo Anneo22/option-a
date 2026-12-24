@@ -1,15 +1,16 @@
 //! Option A: opens whatever text is highlighted.
 //!
-//!   option-a               wait for the shortcut (what opening the app does)
-//!   option-a --selection   act on the current selection once, for other launchers
-//!   option-a "text"        act on this text
+//!   option-a                 wait for the shortcut (what opening the app does)
+//!   option-a --selection     act on the current selection once, for other launchers
+//!   option-a "text"          act on this text; put -- before text that may start with a dash
 //!   option-a --print "text"  say what would happen, open nothing
 
 mod answer;
 mod app;
-mod cf;
 mod files;
 mod keys;
+mod mac;
+mod permission;
 mod selection;
 mod settings;
 mod target;
@@ -20,54 +21,45 @@ use target::{Action, Item};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        None => app::wait_for_shortcut(),
-        Some("--window") => window::settings(),
-        Some("--press") => {
-            if let Some(message) = act_on_selection() {
-                window::message(&message);
-            }
+    let said = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => return app::wait_for_shortcut(),
+        ["--window"] => return window::settings(),
+        ["--press", app] => {
+            return act_on_selection(app.parse().unwrap_or(0)).iter().for_each(|line| window::message(line))
         }
-        Some("--selection") => say(act_on_selection()),
-        Some("--print") => println!("{:?}", target::decide(&args[1..].join(" "))),
-        Some("--version") => println!("Option A {}", env!("CARGO_PKG_VERSION")),
-        Some(_) => say(act(&args.join(" "))),
+        ["--selection"] => act_on_selection(mac::front_app()),
+        ["--version"] => Some(concat!("Option A ", env!("CARGO_PKG_VERSION")).into()),
+        ["--print", ref text @ ..] => Some(format!("{:?}", target::decide(&text.join(" ")))),
+        ["--", ref text @ ..] | ref text => act(&text.join(" ")),
+    };
+    if let Some(line) = said {
+        println!("{line}");
     }
 }
 
-fn say(message: Option<String>) {
-    if let Some(message) = message {
-        println!("{message}");
+fn act_on_selection(app: i32) -> Option<String> {
+    match selection::read(app) {
+        Some(text) => act(&text),
+        None => Some("Option A may not read this app yet. Open Option A to see how to allow it".into()),
     }
-}
-
-fn act_on_selection() -> Option<String> {
-    if !selection::allowed() {
-        return Some("Allow Option A in System Settings > Privacy & Security > Accessibility".into());
-    }
-    act(&selection::read())
 }
 
 /// Does the right thing with the text; returns a line to show, if there is one.
 fn act(text: &str) -> Option<String> {
     match target::decide(text) {
         Action::Open(items, note) => {
-            let failed = items.iter().filter(|i| !open(i)).count();
-            match items[..] {
-                // No app handles this kind of link.
-                [Item::Link(_)] if failed > 0 => {
-                    open(&Item::Link(target::search(text)));
-                    None
-                }
-                _ if failed > 0 => Some("macOS could not open it".into()),
-                _ => note,
+            let failed = items.iter().filter(|item| !open(item)).count();
+            if failed > 0 {
+                Some("No app could open it".into())
+            } else {
+                note
             }
         }
-        Action::Answer { shown, value } => {
+        Action::Answer(line, value) => {
             selection::put(&value);
-            Some(shown)
+            Some(line)
         }
-        Action::Say(message) => Some(message),
+        Action::Say(line) => Some(line),
     }
 }
 
@@ -77,10 +69,8 @@ fn open(item: &Item) -> bool {
         status.is_ok_and(|s| s.success())
     };
     match item {
-        Item::Link(url) => run(&[url]),
-        Item::Note(path) => run(&[&format!("obsidian://open?path={}", target::percent_encode(path))]) || run(&[path]),
         // A file type no app claims (.lock, .toml) still opens as text.
-        Item::File(path) => run(&[path]) || run(&["-t", path]),
+        Item::Open(target) => run(&[target]) || (target.starts_with('/') && run(&["-t", target])),
         Item::Edit(path) => run(&["-t", path]),
         Item::Reveal(path) => run(&["-R", path]),
     }

@@ -1,4 +1,4 @@
-<img src="icon/icon.png" width="128" alt="Option A icon: an answer sheet with bubble A filled in">
+<img src="icon/icon.png" width="128" alt="Option A icon: a highlighted letter A">
 
 # Option A
 
@@ -12,7 +12,13 @@ There is no popup to pick from and no menu bar icon. There is no Option B.
 
 Download [Option-A.dmg](https://github.com/Anneo22/option-a/releases/latest/download/Option-A.dmg), drag Option A to Applications and open it. It is signed and notarised by Apple, and needs macOS 13 or later.
 
-The first time, macOS asks you to switch it on in **System Settings > Privacy & Security > Accessibility**. That permission is how it reads the text you highlight.
+The first time, it needs your permission to read the text you highlight. Its window has a button that opens the right page of **System Settings > Privacy & Security**. What you do there depends on your macOS:
+
+| macOS | Page | What to do |
+|---|---|---|
+| 27.3 or later | System & App Protection Override | Press **+**, pick Option A, then allow every app or choose the ones it may read |
+| 27.0 to 27.2 | Device Control and Data Access | Switch Option A on |
+| 26 or earlier | Accessibility | Switch Option A on |
 
 ## What it recognises
 
@@ -38,13 +44,13 @@ A name such as `plan.pdf` opens a file only if one with exactly that name exists
 Open Option A again while it is running to get its one window: open at login, settings, quit. Settings is a text file, `~/.config/option-a.conf`:
 
 ```ini
-shortcut = option+a
+shortcut = Option+A
 search = https://www.google.com/search?q=
 currency = EUR
 folders = Desktop; Documents; Downloads; iCloud Drive
 ```
 
-`folders` is where bare file names are looked up, and earlier folders win. After saving, open Option A again to apply a new shortcut.
+A shortcut is any of Option, Command, Control and Shift, plus a letter or a digit. `folders` is where bare file names are looked up, and earlier folders win. After saving, open Option A again to apply a new shortcut.
 
 ## How it stays small
 
@@ -63,9 +69,17 @@ Nothing you highlight is stored or sent anywhere, apart from the web search you 
 - **No automatic updates.** Watch the repository's releases to hear about new versions.
 - Developed on Apple silicon with macOS 27. The Intel build is untested.
 
-## With Raycast, Alfred or a terminal
+## With Raycast
 
-The program inside the app also works on its own. If you already run a launcher, it can own the shortcut and nothing of Option A stays open:
+If you use [Raycast](https://raycast.com), the extension in [`raycast`](raycast) does the same without a second app open or a second permission. With [Node](https://nodejs.org) installed:
+
+```sh
+cd raycast && npm install && npm run dev
+```
+
+Then give its command, Open Selection, the shortcut Option+A in Raycast's settings.
+
+## From a terminal or another launcher
 
 ```sh
 OPTION_A="/Applications/Option A.app/Contents/MacOS/option-a"
@@ -74,7 +88,7 @@ OPTION_A="/Applications/Option A.app/Contents/MacOS/option-a"
 "$OPTION_A" --print "plan.pdf"     # say what would happen, open nothing
 ```
 
-[`raycast/option-a.sh`](raycast/option-a.sh) is a ready-made Raycast script command. The launcher then needs the Accessibility permission instead of Option A.
+With `--selection`, the launcher is what needs the permission instead of Option A.
 
 ## Build it yourself
 
@@ -90,4 +104,4 @@ This leaves `Option A.app` in `dist`. What it recognises lives in `src/target.rs
 
 ## License
 
-[MIT](LICENSE)
+[Apache 2.0](LICENSE). The Raycast extension is [MIT](raycast/LICENSE), as its store requires.

@@ -1,329 +1,246 @@
-//! Sums, unit conversions and currency. Each returns the line to show and the value to copy.
+//! Sums, unit conversions and currency.
 
 use crate::settings;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::fs;
+use std::process::Command;
 
-pub struct Answer {
-    pub shown: String,
-    pub value: String,
-}
-
-/// `online`: false in tests, so they never depend on the network.
-pub fn answer(text: &str, online: bool) -> Option<Answer> {
+/// The line to show and the value to copy. `online` is false in tests: every rate is then 2.
+pub fn answer(text: &str, online: bool) -> Option<(String, String)> {
     if text.len() > 120 || !text.contains(|c: char| c.is_ascii_digit()) {
         return None;
     }
-    if let Some(v) = sum(text) {
-        let value = format(v);
-        return Some(Answer { shown: format!("= {value} (copied)"), value });
+    if let Some(value) = sum(text).map(short) {
+        return Some((format!("= {value} (copied)"), value));
     }
     let (amount, from, to) = quantity(text)?;
-    if let Some((v, unit)) = convert(amount, &from, to.as_deref()) {
-        let value = format(v);
-        return Some(Answer { shown: format!("{text} = {value} {unit} (copied)"), value });
-    }
-    let (amount, from, to) = money(amount, &from, to.as_deref())?;
-    let rate = if online { rate(&from, &to)? } else { 2.0 };
-    let value = format!("{:.2}", amount * rate);
-    Some(Answer { shown: format!("{text} = {value} {to} (copied)"), value })
+    let (value, unit) =
+        convert(amount, &from, to.as_deref()).or_else(|| money(amount, &from, to.as_deref(), online))?;
+    Some((format!("{text} = {value} {unit} (copied)"), value))
 }
 
-fn format(v: f64) -> String {
-    let digits = if v != 0.0 && v.abs() < 1.0 {
-        6
-    } else if v.abs() < 1000.0 {
-        4
-    } else {
-        2
+fn short(v: f64) -> String {
+    let digits = match v.abs() {
+        a if a > 0.0 && a < 1.0 => 6,
+        a if a < 1000.0 => 4,
+        _ => 2,
     };
-    let s = format!("{v:.digits$}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" {
-        "0".into()
-    } else {
-        s.into()
-    }
+    let text = format!("{:.digits$}", v + 0.0);
+    text.trim_end_matches('0').trim_end_matches('.').into()
 }
 
 /// Reads 1,250.50 and 1.250,50 alike. One comma before exactly three digits groups thousands.
 fn number(text: &str) -> Option<f64> {
     let (commas, dots) = (text.matches(',').count(), text.matches('.').count());
     let grouped = |sep: char| {
-        let mut parts = text.split(sep);
-        let first = parts.next().unwrap_or("");
-        !first.is_empty() && first.len() <= 3 && first != "0" && parts.all(|p| p.len() == 3)
+        let (first, rest) = text.split_once(sep).unwrap_or_default();
+        (1..=3).contains(&first.len()) && first != "0" && rest.split(sep).all(|p| p.len() == 3)
     };
+    let comma_first = text.find(',') < text.find('.');
     let plain = match (commas, dots) {
-        (0, 0) | (0, 1) => text.to_string(),
+        (0, 0 | 1) => text.into(),
         (0, _) if grouped('.') => text.replace('.', ""),
         (_, 0) if grouped(',') => text.replace(',', ""),
-        (1, 0) => text.replace(',', "."),
-        (_, 1) if commas >= 1 && text.rfind(',') < text.rfind('.') => text.replace(',', ""),
-        (1, _) if text.rfind('.') < text.rfind(',') => text.replace('.', "").replace(',', "."),
+        (_, 1) if comma_first => text.replace(',', ""),
+        (1, _) => text.replace('.', "").replace(',', "."),
         _ => return None,
     };
     plain.parse().ok()
 }
 
-// ---- Sums
-
 fn sum(text: &str) -> Option<f64> {
-    let t = text.trim().trim_end_matches('=').trim().to_lowercase();
-    let t = t.replace(['×', '·'], "*").replace('÷', "/").replace(['−', '–'], "-").replace("**", "^");
-    // "12% of 340", "20% off 80"
-    for (word, off) in [("% of ", false), ("% off ", true)] {
-        if let Some((a, b)) = t.split_once(word) {
-            let (a, b) = (number(a.trim())?, number(b.trim())?);
-            return Some(if off { b * (1.0 - a / 100.0) } else { b * a / 100.0 });
-        }
+    let mut t = text.trim_end_matches(['=', ' ']).to_lowercase();
+    let signs =
+        [("×", "*"), ("·", "*"), (" x ", " * "), ("÷", "/"), ("−", "-"), ("–", "-"), ("**", "^"), ("% of ", "% * ")];
+    for (from, to) in signs {
+        t = t.replace(from, to);
+    }
+    if let Some((part, whole)) = t.split_once("% off ") {
+        t = format!("{whole} - {part}%");
     }
     // Dates, scores and phone numbers (24/12/2026, 9-5, 011-555) are not sums: "-" and "/"
     // count only with spaces around them, unless a clearer sign or a bracket is present.
-    let clear = t.contains(['*', '^', '+', '(']) || t.contains(" / ") || t.contains(" - ");
-    // "3 x 4"
-    let t = if t.contains(" x ") {
-        t.replace(" x ", " * ")
-    } else if clear {
-        t
-    } else {
+    if !t.contains(['*', '^', '+', '(']) && !t.contains(" / ") && !t.contains(" - ") {
         return None;
-    };
-    let mut p = Parser { s: t.as_bytes(), i: 0, operators: 0 };
-    let v = p.add()?;
-    p.space();
-    (p.i == p.s.len() && p.operators > 0 && v.is_finite()).then_some(v)
+    }
+    let mut p = Parser { rest: &t, operators: 0 };
+    let (v, _) = p.add()?;
+    (p.rest.trim().is_empty() && p.operators > 0 && v.is_finite()).then_some(v)
 }
 
 struct Parser<'a> {
-    s: &'a [u8],
-    i: usize,
+    rest: &'a str,
     operators: usize,
 }
 
+/// Each step returns the value, and whether it is a bare percentage: 340 + 12% adds 12% of 340.
 impl Parser<'_> {
-    fn space(&mut self) {
-        while self.s.get(self.i) == Some(&b' ') {
-            self.i += 1;
-        }
+    fn take(&mut self, any: &str) -> Option<char> {
+        self.rest = self.rest.trim_start();
+        let sign = self.rest.chars().next().filter(|c| any.contains(*c))?;
+        self.rest = &self.rest[1..];
+        self.operators += "+-*/^".contains(sign) as usize;
+        Some(sign)
     }
-    fn take(&mut self, any: &[u8]) -> Option<u8> {
-        self.space();
-        let c = *self.s.get(self.i)?;
-        any.contains(&c).then(|| {
-            self.i += 1;
-            c
-        })
-    }
-    fn add(&mut self) -> Option<f64> {
-        let mut v = self.multiply()?.0;
-        while let Some(op) = self.take(b"+-") {
-            self.operators += 1;
-            let (r, percent) = self.multiply()?;
-            // 340 + 12% means 12% of 340.
-            let r = if percent { v * r } else { r };
-            v = if op == b'+' { v + r } else { v - r };
+    fn add(&mut self) -> Option<(f64, bool)> {
+        let (mut v, mut percent) = self.multiply()?;
+        while let Some(sign) = self.take("+-") {
+            let (r, part) = self.multiply()?;
+            let r = if part { v * r } else { r };
+            (v, percent) = (if sign == '+' { v + r } else { v - r }, false);
         }
-        Some(v)
+        Some((v, percent))
     }
     fn multiply(&mut self) -> Option<(f64, bool)> {
         let (mut v, mut percent) = self.power()?;
-        while let Some(op) = self.take(b"*/") {
-            self.operators += 1;
-            percent = false;
+        while let Some(sign) = self.take("*/") {
             let r = self.power()?.0;
-            v = if op == b'*' { v * r } else { v / r };
+            (v, percent) = (if sign == '*' { v * r } else { v / r }, false);
         }
         Some((v, percent))
     }
     fn power(&mut self) -> Option<(f64, bool)> {
-        if self.take(b"-").is_some() {
-            return self.power().map(|(v, p)| (-v, p));
+        if self.take("-").is_some() {
+            self.operators -= 1; // "-5" alone is not a sum
+            return self.power().map(|(v, percent)| (-v, percent));
         }
         let mut v = self.atom()?;
-        if self.take(b"^").is_some() {
-            self.operators += 1;
+        if self.take("^").is_some() {
             v = v.powf(self.power()?.0);
         }
-        let percent = self.take(b"%").is_some();
+        let percent = self.take("%").is_some();
         Some((if percent { v / 100.0 } else { v }, percent))
     }
     fn atom(&mut self) -> Option<f64> {
-        if self.take(b"(").is_some() {
-            if self.i > 200 {
-                return None;
-            }
-            let v = self.add()?;
-            return self.take(b")").map(|_| v);
+        if self.take("(").is_some() {
+            let v = self.add()?.0;
+            return self.take(")").map(|_| v);
         }
-        self.space();
-        let start = self.i;
-        while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || b".,".contains(c)) {
-            self.i += 1;
-        }
-        number(std::str::from_utf8(&self.s[start..self.i]).ok()?)
+        self.rest = self.rest.trim_start();
+        let end = self.rest.find(|c: char| !c.is_ascii_digit() && c != '.' && c != ',').unwrap_or(self.rest.len());
+        let (digits, rest) = self.rest.split_at(end);
+        self.rest = rest;
+        number(digits)
     }
 }
 
-// ---- Units and money
-
 /// "35,000 ft", "$50", "50 usd to gbp" become amount, unit, wanted unit.
 fn quantity(text: &str) -> Option<(f64, String, Option<String>)> {
-    let t = text.trim().replace('\u{a0}', " ");
-    let (t, to) = [" to ", " in ", " → ", " -> "]
-        .iter()
-        .find_map(|w| t.split_once(w).map(|(a, b)| (a.trim().to_string(), Some(b.trim().to_string()))))
-        .unwrap_or((t.clone(), None));
-    let start = t.find(|c: char| c.is_ascii_digit())?;
-    let end = t.rfind(|c: char| c.is_ascii_digit())? + 1;
+    let t = text.replace('\u{a0}', " ");
+    let split = [" to ", " in ", " → ", " -> "].iter().find_map(|w| t.split_once(w));
+    let (t, to) = split.map_or((t.as_str(), None), |(t, to)| (t, Some(to.trim().into())));
+    let digit = |c: char| c.is_ascii_digit();
+    let (start, end) = (t.find(digit)?, t.rfind(digit)? + 1);
     let (before, after) = (t[..start].trim(), t[end..].trim());
-    let (sign, before) = match before.strip_suffix(['-', '−']) {
-        Some(b) => (-1.0, b.trim()),
-        None => (1.0, before),
-    };
-    let amount = sign * number(&t[start..end])?;
-    let unit = match (before.is_empty(), after.is_empty()) {
-        (true, false) => after.to_string(),
-        (false, true) => before.to_string(),
+    let unsigned = before.trim_end_matches(['-', '−']);
+    let amount = number(&t[start..end])? * if unsigned == before { 1.0 } else { -1.0 };
+    let unit = match (unsigned.trim(), after) {
+        ("", unit) | (unit, "") if !unit.is_empty() => unit.into(),
         // "$1.5M": keep the size next to the sign.
-        (false, false) if SIZES.iter().any(|(s, _)| *s == after) => format!("{after} {before}"),
+        (sign, size) if SIZES.iter().any(|s| s.0 == size) => format!("{size} {sign}"),
         _ => return None,
     };
     Some((amount, unit, to))
 }
 
-/// Name, group, size in the group's base unit, and what it turns into when nothing is asked for.
-const UNITS: &[(&[&str], &str, f64, &str)] = &[
-    (&["m", "metres", "meters", "metre", "meter"], "length", 1.0, "ft"),
-    (&["ft", "feet", "foot"], "length", 0.3048, "m"),
-    (&["in", "inch", "inches"], "length", 0.0254, "cm"),
-    (&["cm"], "length", 0.01, "in"),
-    (&["mm"], "length", 0.001, "in"),
-    (&["yd", "yards", "yard"], "length", 0.9144, "m"),
-    (&["km"], "length", 1000.0, "mi"),
-    (&["mi", "mile", "miles"], "length", 1609.344, "km"),
-    (&["nm", "nmi"], "length", 1852.0, "km"),
-    (&["kt", "kts", "knots", "knot"], "speed", 1.852, "km/h"),
-    (&["km/h", "kmh", "kph"], "speed", 1.0, "mph"),
-    (&["mph"], "speed", 1.609344, "km/h"),
-    (&["m/s"], "speed", 3.6, "kt"),
-    (&["fpm", "ft/min"], "speed", 0.018288, "m/s"),
-    (&["kg", "kgs"], "weight", 1.0, "lb"),
-    (&["lb", "lbs", "pounds"], "weight", 0.45359237, "kg"),
-    (&["g", "grams"], "weight", 0.001, "oz"),
-    (&["oz", "ounces"], "weight", 0.028349523125, "g"),
-    (&["l", "litres", "liters", "litre", "liter"], "volume", 1.0, "gal"),
-    (&["ml"], "volume", 0.001, "fl oz"),
-    (&["gal", "gallons", "gallon"], "volume", 3.785411784, "L"),
-    (&["fl oz"], "volume", 0.0295735295625, "ml"),
-    (&["hpa", "mbar", "mb"], "pressure", 1.0, "inHg"),
-    (&["inhg"], "pressure", 33.8638866667, "hPa"),
-    (&["psi"], "pressure", 68.9475729, "bar"),
-    (&["bar"], "pressure", 1000.0, "psi"),
+/// Names, group, size in the group's base unit, and what it turns into when nothing is asked for.
+type Unit = (&'static str, &'static str, f64, &'static str);
+const UNITS: &[Unit] = &[
+    ("m|metres|meters|metre|meter", "length", 1.0, "ft"),
+    ("ft|feet|foot", "length", 0.3048, "m"),
+    ("in|inch|inches", "length", 0.0254, "cm"),
+    ("cm", "length", 0.01, "in"),
+    ("mm", "length", 0.001, "in"),
+    ("yd|yards|yard", "length", 0.9144, "m"),
+    ("km", "length", 1000.0, "mi"),
+    ("mi|mile|miles", "length", 1609.344, "km"),
+    ("nm|nmi", "length", 1852.0, "km"),
+    ("kt|kts|knots|knot", "speed", 1.852, "km/h"),
+    ("km/h|kmh|kph", "speed", 1.0, "mph"),
+    ("mph", "speed", 1.609344, "km/h"),
+    ("m/s", "speed", 3.6, "kt"),
+    ("fpm|ft/min", "speed", 0.018288, "m/s"),
+    ("kg|kgs", "weight", 1.0, "lb"),
+    ("lb|lbs|pounds", "weight", 0.45359237, "kg"),
+    ("g|grams", "weight", 0.001, "oz"),
+    ("oz|ounces", "weight", 0.028349523125, "g"),
+    ("l|litres|liters|litre|liter", "volume", 1.0, "gal"),
+    ("ml", "volume", 0.001, "fl oz"),
+    ("gal|gallons|gallon", "volume", 3.785411784, "L"),
+    ("fl oz", "volume", 0.0295735295625, "ml"),
+    ("hpa|mbar|mb", "pressure", 1.0, "inHg"),
+    ("inhg", "pressure", 33.8638866667, "hPa"),
+    ("psi", "pressure", 68.9475729, "bar"),
+    ("bar", "pressure", 1000.0, "psi"),
+    ("°c|c|celsius", "temperature", 1.8, "°F"),
+    ("°f|f|fahrenheit", "temperature", 1.0, "°C"),
 ];
 
-fn convert(amount: f64, from: &str, to: Option<&str>) -> Option<(f64, String)> {
-    let degrees = |u: &str| match u.trim_start_matches('°').to_lowercase().as_str() {
-        "c" | "celsius" => Some('C'),
-        "f" | "fahrenheit" => Some('F'),
-        _ => None,
-    };
-    if let Some(f) = degrees(from) {
-        let t = match to {
-            Some(t) => degrees(t)?,
-            None if f == 'C' => 'F',
-            None => 'C',
-        };
-        let v = match (f, t) {
-            ('C', 'F') => amount * 1.8 + 32.0,
-            ('F', 'C') => (amount - 32.0) / 1.8,
-            _ => return None,
-        };
-        return Some(((v * 10.0).round() / 10.0, format!("°{t}")));
+fn convert(amount: f64, from: &str, to: Option<&str>) -> Option<(String, String)> {
+    let find = |name: &str| UNITS.iter().find(|u| u.0.split('|').any(|n| n == name.to_lowercase()));
+    let from = find(from)?;
+    let name = to.unwrap_or(from.3);
+    let to = find(name)?;
+    if from.1 != to.1 || from.0 == to.0 {
+        return None;
     }
-    let find = |u: &str| UNITS.iter().find(|x| x.0.contains(&u.to_lowercase().as_str()));
-    let f = find(from)?;
-    let wanted = to.unwrap_or(f.3);
-    let t = find(wanted)?;
-    (f.1 == t.1 && f.0 != t.0).then(|| {
-        let v = amount * f.2 / t.2;
-        // Three decimals below 100, one above: enough to use, short enough to read.
-        let scale = if v.abs() < 100.0 { 1000.0 } else { 10.0 };
-        ((v * scale).round() / scale, wanted.to_string())
-    })
+    // Zero degrees Celsius is 32 Fahrenheit; every other scale starts at zero.
+    let start = |u: &Unit| if u.0.starts_with("°c") { 32.0 } else { 0.0 };
+    let v = (amount * from.2 + start(from) - start(to)) / to.2;
+    // Enough digits to use, few enough to read.
+    let scale = if v.abs() < 100.0 && from.1 != "temperature" { 1000.0 } else { 10.0 };
+    // "20 c to f" still shows its degree sign.
+    let name = if from.1 == "temperature" { from.3 } else { name };
+    Some((short((v * scale).round() / scale), name.into()))
 }
 
-const SIZES: &[(&str, f64)] = &[("k", 1e3), ("K", 1e3), ("m", 1e6), ("M", 1e6), ("bn", 1e9), ("B", 1e9)];
-const CURRENCIES: &[&str] = &[
-    "EUR", "USD", "GBP", "CHF", "JPY", "CNY", "AUD", "CAD", "NZD", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON",
-    "BGN", "TRY", "ILS", "AED", "SAR", "MAD", "EGP", "ZAR", "INR", "THB", "SGD", "HKD", "KRW", "IDR", "MYR", "PHP",
-    "VND", "BRL", "MXN", "ARS", "CLP", "COP", "ISK", "RSD", "ALL", "GEL", "UAH",
-];
+const SIZES: [(&str, f64); 6] = [("k", 1e3), ("K", 1e3), ("m", 1e6), ("M", 1e6), ("bn", 1e9), ("B", 1e9)];
+const CURRENCIES: &str = "EUR USD GBP CHF JPY CNY AUD CAD NZD SEK NOK DKK PLN CZK HUF RON BGN TRY ILS AED SAR MAD EGP \
+    ZAR INR THB SGD HKD KRW IDR MYR PHP VND BRL MXN ARS CLP COP ISK RSD ALL GEL UAH";
 
-fn currency(unit: &str) -> Option<String> {
-    let code = match unit {
-        "$" | "US$" => "USD",
-        "€" => "EUR",
+fn currency(unit: &str) -> Option<&'static str> {
+    Some(match unit.to_lowercase().as_str() {
+        "$" | "us$" | "dollar" | "dollars" => "USD",
+        "€" | "euro" | "euros" => "EUR",
         "£" => "GBP",
         "¥" => "JPY",
         "₹" => "INR",
-        other => {
-            let named = match other.to_lowercase().as_str() {
-                "dollars" | "dollar" => "USD",
-                "euros" | "euro" => "EUR",
-                _ => "",
-            };
-            if named.is_empty() {
-                return CURRENCIES.iter().find(|c| c.eq_ignore_ascii_case(other)).map(|c| c.to_string());
-            }
-            named
-        }
-    };
-    Some(code.into())
+        code => CURRENCIES.split(' ').find(|c| c.eq_ignore_ascii_case(code))?,
+    })
 }
 
 /// Prices turn into the local currency, and local ones into dollars or euros, unless asked otherwise.
-fn money(amount: f64, from: &str, to: Option<&str>) -> Option<(f64, String, String)> {
-    let (size, unit) = match from.split_once(' ') {
-        Some((s, u)) => (SIZES.iter().find(|(n, _)| *n == s)?.1, u),
-        None => (1.0, from),
-    };
+fn money(amount: f64, from: &str, to: Option<&str>, online: bool) -> Option<(String, String)> {
+    let (size, unit) = from.split_once(' ').unwrap_or(("", from));
+    let size = if size.is_empty() { 1.0 } else { SIZES.iter().find(|s| s.0 == size)?.1 };
     let from = currency(unit)?;
-    let home = &settings::get().currency;
     let to = match to {
-        Some(t) => currency(t)?,
-        None if from != *home => home.clone(),
-        None if from == "USD" => "EUR".into(),
-        None => "USD".into(),
+        Some(to) => currency(to)?,
+        None => [settings::get().currency.as_str(), "USD", "EUR"].into_iter().find(|c| *c != from)?,
     };
-    (from != to).then_some((amount * size, from, to))
+    if from == to {
+        return None;
+    }
+    let rate = if online { rate(from, to)? } else { 2.0 };
+    Some((format!("{:.2}", amount * size * rate), to.into()))
 }
 
-/// Today's rate, kept for 12 hours. Only the two currency codes leave the Mac.
+/// The day's rate, kept for 12 hours. Only the two currency codes leave the Mac.
 fn rate(from: &str, to: &str) -> Option<f64> {
-    let folder = format!("{}/Library/Caches/option-a", settings::home());
+    let folder = settings::home() + "/Library/Caches/option-a";
     let file = format!("{folder}/{from}-{to}");
-    let fresh = std::fs::metadata(&file)
-        .and_then(|m| m.modified())
-        .is_ok_and(|t| t.elapsed().is_ok_and(|e| e < Duration::from_secs(12 * 3600)));
-    let saved = || std::fs::read_to_string(&file).ok()?.trim().parse::<f64>().ok();
-    if fresh {
-        if let Some(r) = saved() {
-            return Some(r);
+    let age = fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if age.is_some_and(|a| a.as_secs() < 12 * 3600) {
+        if let Some(rate) = fs::read_to_string(&file).ok().and_then(|t| t.parse().ok()) {
+            return Some(rate);
         }
     }
-    let out = Command::new("/usr/bin/curl")
-        .args(["-sf", "--max-time", "3"])
-        .arg(format!("https://api.frankfurter.dev/v2/rate/{}/{}", from.to_lowercase(), to.to_lowercase()))
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let body = String::from_utf8_lossy(&out.stdout).into_owned();
-    let tail = body.split_once("\"rate\":")?.1;
-    let r: f64 = tail.split([',', '}']).next()?.trim().parse().ok()?;
-    let _ = std::fs::create_dir_all(&folder);
-    let _ = std::fs::write(&file, r.to_string());
-    (r > 0.0).then_some(r)
+    let url = format!("https://api.frankfurter.dev/v2/rate/{from}/{to}").to_lowercase();
+    let reply = Command::new("/usr/bin/curl").args(["-sf", "--max-time", "3", &url]).output().ok()?;
+    let reply = String::from_utf8(reply.stdout).ok()?;
+    let rate: f64 =
+        reply.split_once("\"rate\":")?.1.split([',', '}']).next()?.trim().parse().ok().filter(|r| *r > 0.0)?;
+    let _ = fs::create_dir_all(folder).and_then(|_| fs::write(file, rate.to_string()));
+    Some(rate)
 }
 
 #[cfg(test)]
@@ -331,7 +248,7 @@ mod tests {
     use super::*;
 
     fn value(t: &str) -> String {
-        answer(t, false).map(|a| a.value).unwrap_or_else(|| "none".into())
+        answer(t, false).map_or("none".into(), |a| a.1)
     }
 
     #[test]
@@ -418,7 +335,7 @@ mod tests {
         ] {
             assert_eq!(value(t), v, "{t}");
         }
-        assert!(answer("50 USD to CHF", false).unwrap().shown.contains("CHF"));
+        assert!(answer("50 USD to CHF", false).unwrap().0.contains("CHF"));
         assert_eq!(value("50 EUR to EUR"), "none");
     }
 }

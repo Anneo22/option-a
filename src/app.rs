@@ -1,8 +1,8 @@
 //! The part that stays open. It only waits for the shortcut: every press starts this
 //! program again to do the work, so nothing heavy is ever loaded here.
 
-use crate::cf::Ref;
-use crate::{keys, selection, settings, window};
+use crate::mac::{self, Ref};
+use crate::{keys, permission, settings};
 use std::process::Command;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -55,9 +55,9 @@ pub fn wait_for_shortcut() {
         AEInstallEventHandler(code(b"aevt"), code(b"rapp"), on_reopen, 0, false);
     }
     let working = register();
-    if first_time || !working || !selection::allowed() {
-        window::ask_permission();
-        start("--window");
+    if first_time || !working || !permission::granted() {
+        permission::ask();
+        start(&["--window"]);
     }
     unsafe { RunApplicationEventLoop() }
 }
@@ -76,19 +76,19 @@ fn register() -> bool {
 }
 
 extern "C" fn on_press(_: Ref, _: Ref, _: *mut u8) -> i32 {
-    start("--press");
+    start(&["--press", &mac::front_app().to_string()]);
     0
 }
 
 extern "C" fn on_reopen(_: Ref, _: Ref, _: isize) -> i16 {
     register();
-    start("--window");
+    start(&["--window"]);
     0
 }
 
-fn start(what: &str) {
+fn start(args: &[&str]) {
     let Ok(program) = std::env::current_exe() else { return };
-    if let Ok(mut child) = Command::new(program).arg(what).spawn() {
+    if let Ok(mut child) = Command::new(program).args(args).spawn() {
         std::thread::spawn(move || child.wait());
     }
 }

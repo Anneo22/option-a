@@ -11,14 +11,14 @@ expect() {
 }
 folder="$(mktemp -d)"
 touch "$folder/My File.txt" "$folder/run.command"
-expect "$folder/My\\ File.txt:42" 'File("'
-expect "$folder/run.command" 'Edit("'
-expect "example.com/page" 'Link("https://example.com/page")'
-expect "someone@example.com" 'Link("mailto:someone@example.com")'
-expect "12% of 340" 'value: "40.8"'
-expect "(3 + 4) * 2" 'value: "14"'
-expect "80 - 15%" 'value: "68"'
-expect "35,000 ft" 'value: "10668"'
-expect "5 km to mi" 'value: "3.107"'
+expect "$folder/My\\ File.txt:42" 'Open([Open("/'
+expect "$folder/run.command" 'Open([Edit("/'
+expect "example.com/page" 'Open("https://example.com/page")'
+expect "someone@example.com" 'Open("mailto:someone@example.com")'
+expect "12% of 340" ', "40.8")'
+expect "(3 + 4) * 2" ', "14")'
+expect "80 - 15%" ', "68")'
+expect "35,000 ft" ', "10668")'
+expect "5 km to mi" ', "3.107")'
 expect "hello world" 'search?q=hello%20world'
 exit "$failed"

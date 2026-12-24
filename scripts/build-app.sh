@@ -16,8 +16,7 @@ done
 
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/option-a" "$target"/{aarch64,x86_64}-apple-darwin/release/option-a
-swift icon/make-icon.swift "$out"
-iconutil -c icns "$out/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+cp icon/icon.icns "$app/Contents/Resources/AppIcon.icns"
 sed "s/VERSION/$version/" Info.plist > "$app/Contents/Info.plist"
 
 if [ -n "${SIGN_IDENTITY:-}" ]; then
