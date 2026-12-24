@@ -6,7 +6,23 @@
 
 Option A is a small macOS app with one shortcut: highlight text in any app, press **Option+A**, and it opens as what it is. A file path opens the file, a link opens the page, a sum shows its answer, and anything else becomes a web search.
 
-There is no popup to pick from and no menu bar icon. There is no Option B.
+## Why Option A
+
+**Because it picks for you.** PopClip and the apps like it answer a highlight with a bar of buttons, and wait. Option A looks at the text, does the obvious thing and gets out of the way: no buttons, no menu bar icon, no Option B.
+
+| | Option A | [PopClip](https://www.popclip.app) | [OpenClip](https://github.com/ganeshmshetty/openclip) |
+|---|---|---|---|
+| You highlight text, then | press one shortcut | pick a button from a bar | pick a button from a bar |
+| Price | Free | One-time purchase, or Setapp | Free |
+| Open source | Yes | No | Yes |
+| Download | 1.3 MB | 5.6 MB | 16.6 MB |
+| Extensions | None | 250+ | 100+ |
+
+It is also quick. In an app that hands over its selection, reading the text and deciding what it is takes less than a tenth of a second on an M4 Pro.
+
+If you want to *change* text, by translating it, rewriting it or fixing its case, get PopClip. Option A opens things and answers sums, and that is all it does.
+
+And yes, the shortcut is the name. If Option+A is taken, or you are more of an Option+B person, [pick another one](#settings).
 
 ## Install
 
@@ -66,10 +82,11 @@ Nothing you highlight is stored or sent anywhere, apart from the web search you 
 
 - **Option+A no longer types its character** (`å` on most layouts). If you write in a Nordic language, pick another shortcut in the settings.
 - **Clipboard managers** may record the text copied by the Cmd+C route. The copy that is put back carries the [standard marker](http://nspasteboard.org) asking them to skip it, but not all of them do.
+- **It is not on the Mac App Store.** Apple does not let apps sold there read the text you highlight in other apps.
 - **No automatic updates.** Watch the repository's releases to hear about new versions.
 - Developed on Apple silicon with macOS 27. The Intel build is untested.
 
-## With Raycast
+## With Raycast instead of the app
 
 If you use [Raycast](https://raycast.com), the extension in [`raycast`](raycast) does the same without a second app open or a second permission. With [Node](https://nodejs.org) installed:
 

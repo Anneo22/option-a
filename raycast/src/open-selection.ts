@@ -1,4 +1,12 @@
-import { environment, getPreferenceValues, getSelectedText, showHUD, showToast, Toast } from "@raycast/api";
+import {
+  environment,
+  getPreferenceValues,
+  getSelectedFinderItems,
+  getSelectedText,
+  showHUD,
+  showToast,
+  Toast,
+} from "@raycast/api";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -28,8 +36,18 @@ async function program() {
   return path;
 }
 
+/** With Finder in front this is the files themselves; Raycast rejects that question in any other app. */
+async function selection() {
+  const [files, text] = await Promise.all([
+    getSelectedFinderItems().catch(() => []),
+    getSelectedText().catch(() => ""),
+  ]);
+  const paths = files.slice(0, 10).map((file) => file.path);
+  return paths.join("\n") || text;
+}
+
 export default async function Command() {
-  const text = await getSelectedText().catch(() => "");
+  const text = await selection();
   if (!text.trim()) return showHUD("Nothing is highlighted");
   try {
     const settings = Object.entries(getPreferenceValues<Preferences>()).map(
