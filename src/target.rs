@@ -114,10 +114,17 @@ fn clean(text: &str) -> &str {
     // [label](target) keeps only the target.
     let target =
         text.strip_prefix('[').and_then(|t| t.strip_suffix(')')).and_then(|t| t.rsplit_once("](")).map(|t| t.1);
-    target
-        .unwrap_or(text)
-        .trim_start_matches(|c: char| c.is_whitespace() || "\"'`<([{“‘«".contains(c))
-        .trim_end_matches(|c: char| c.is_whitespace() || "\"'`>)]},.;:!?”’»".contains(c))
+    let mut rest = target.unwrap_or(text).trim_start_matches(|c: char| c.is_whitespace() || "\"'`<([{“‘«".contains(c));
+    while let Some(last) = rest.chars().next_back().filter(|&c| c.is_whitespace() || "\"'`>)]},.;:!?”’»".contains(c))
+    {
+        // A bracket that also opens inside belongs to the text: wiki/Example_(film)
+        let pair = ["()", "[]", "{}"].into_iter().find(|p| p.ends_with(last));
+        if pair.is_some_and(|p| rest.matches(&p[..1]).count() >= rest.matches(last).count()) {
+            break;
+        }
+        rest = &rest[..rest.len() - last.len_utf8()];
+    }
+    rest
 }
 
 fn existing_path(text: &str) -> Option<String> {
@@ -297,6 +304,9 @@ mod tests {
     fn links() {
         assert_eq!(url("https://a.com/x?y=1"), "https://a.com/x?y=1");
         assert_eq!(url("(https://a.com/x)."), "https://a.com/x");
+        assert_eq!(url("https://a.com/b_(c)"), "https://a.com/b_(c)");
+        assert_eq!(url("(https://a.com/b_(c))."), "https://a.com/b_(c)");
+        assert_eq!(url("[film](https://a.com/b_(c))"), "https://a.com/b_(c)");
         assert_eq!(url("www.example.fr"), "https://www.example.fr");
         assert_eq!(url("github.com/a/README.md"), "https://github.com/a/README.md");
         assert_eq!(url("localhost:3000/a"), "http://localhost:3000/a");

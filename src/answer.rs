@@ -18,9 +18,14 @@ pub fn answer(text: &str, online: bool) -> Option<(String, String)> {
     Some((format!("{text} = {value} {unit} (copied)"), value))
 }
 
+/// Decimals that show at least three digits of a small number, and never fewer than `least`.
+fn places(v: f64, least: usize) -> usize {
+    (2.0 - v.abs().log10().floor()).clamp(least as f64, 20.0) as usize
+}
+
 fn short(v: f64) -> String {
     let digits = match v.abs() {
-        a if a > 0.0 && a < 1.0 => 6,
+        a if a > 0.0 && a < 1.0 => places(v, 6),
         a if a < 1000.0 => 4,
         _ => 2,
     };
@@ -49,8 +54,16 @@ fn number(text: &str) -> Option<f64> {
 
 fn sum(text: &str) -> Option<f64> {
     let mut t = text.trim_end_matches(['=', ' ']).to_lowercase();
-    let signs =
-        [("×", "*"), ("·", "*"), (" x ", " * "), ("÷", "/"), ("−", "-"), ("–", "-"), ("**", "^"), ("% of ", "% * ")];
+    let signs = [
+        ("×", "*"),
+        ("·", "*"),
+        (" x ", " * "),
+        ("÷", " / "),
+        ("−", " - "),
+        ("–", "-"),
+        ("**", "^"),
+        ("% of ", "% * "),
+    ];
     for (from, to) in signs {
         t = t.replace(from, to);
     }
@@ -187,7 +200,8 @@ fn convert(amount: f64, from: &str, to: Option<&str>) -> Option<(String, String)
     let start = |u: &Unit| if u.0.starts_with("°c") { 32.0 } else { 0.0 };
     let v = (amount * from.2 + start(from) - start(to)) / to.2;
     // Enough digits to use, few enough to read.
-    let scale = if v.abs() < 100.0 && from.1 != "temperature" { 1000.0 } else { 10.0 };
+    let decimals = if v != 0.0 && v.abs() < 100.0 && from.1 != "temperature" { places(v, 3) } else { 1 };
+    let scale = 10f64.powi(decimals as i32);
     // "20 c to f" still shows its degree sign.
     let name = if from.1 == "temperature" { from.3 } else { name };
     Some((short((v * scale).round() / scale), name.into()))
@@ -264,6 +278,8 @@ mod tests {
             ("2^10", "1024"),
             ("2 + 3 * 4", "14"),
             ("10 / 4", "2.5"),
+            ("12÷3", "4"),
+            ("12−3", "9"),
             ("100 - 30 - 20", "50"),
             ("-3 + 5", "2"),
             ("1,250.50 + 1", "1251.5"),
@@ -310,6 +326,7 @@ mod tests {
             ("250 kt", "463"),
             ("100 lb", "45.359"),
             ("5 km to mi", "3.107"),
+            ("1 ml to gal", "0.000264"),
             ("72 °F", "22.2"),
             ("-40 F", "-40"),
             ("29.92 inHg", "1013.2"),
