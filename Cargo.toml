@@ -1,6 +1,6 @@
 [package]
 name = "option-a"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 description = "Highlight anything on a Mac, press Option+A, and it opens as what it is."
 license = "Apache-2.0"
