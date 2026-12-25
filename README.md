@@ -53,7 +53,7 @@ The first time, it needs your permission to read the text you highlight. Its win
 
 A name such as `plan.pdf` opens a file only if one with exactly that name exists. If up to ten do, the most recently changed one opens and a message says so. If none does, the text is treated as a link or a search.
 
-**Highlighting something never runs it.** Scripts open in your text editor, and programs and installers are shown in Finder.
+**A download or a script never runs.** Scripts open in your text editor, and programs and installers are shown in Finder. Only apps already in your Applications folder open.
 
 ## Settings
 

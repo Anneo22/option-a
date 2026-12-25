@@ -9,7 +9,7 @@ pub enum Item {
     Open(String),
     /// Scripts open in the text editor: opening one normally could run it.
     Edit(String),
-    /// Programs and installers are shown in Finder, never started.
+    /// Installers, and programs outside Applications, are shown in Finder, never started.
     Reveal(String),
 }
 
